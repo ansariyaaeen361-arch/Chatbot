@@ -854,6 +854,10 @@
     humanBtn.style.display = 'none';
     loadSocketIO(function () {
       if (!socket) socket = io(API_ROOT);
+      // Re-join on every (re)connect, not just the first — otherwise a
+      // dropped/reconnected socket silently stops receiving replies.
+      socket.off('connect');
+      socket.on('connect', function () { socket.emit('join_chat', chatId); });
       socket.emit('join_chat', chatId);
 
       socket.off('new_message');

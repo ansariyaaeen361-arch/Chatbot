@@ -46,7 +46,9 @@ export default function Analytics() {
   useEffect(() => {
     if (!businessId) return;
     const socket = io(API_ROOT);
-    socket.emit("join_business", businessId);
+    // Re-join on every (re)connect, not just the first — otherwise a dropped
+    // and reconnected socket silently stops receiving business-room events.
+    socket.on("connect", () => socket.emit("join_business", businessId));
     socket.on("refresh", loadAll);
     return () => socket.disconnect();
   }, [businessId]);

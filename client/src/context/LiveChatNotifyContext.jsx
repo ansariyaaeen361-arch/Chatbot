@@ -104,7 +104,10 @@ export function LiveChatNotifyProvider({ children }) {
     refreshWaitingList();
 
     const socket = io(API_ROOT);
-    socket.emit("join_business", businessId);
+    // Re-join on every (re)connect, not just the first — a dropped/reconnected
+    // socket (e.g. after a proxy hiccup) otherwise silently falls out of the
+    // business room and stops receiving any of these events until a page reload.
+    socket.on("connect", () => socket.emit("join_business", businessId));
 
     socket.on("refresh", refreshWaitingList);
 

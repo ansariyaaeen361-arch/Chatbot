@@ -35,6 +35,7 @@ export default function LiveChat() {
   const socketRef = useRef(null);
   const bodyRef = useRef(null);
   const typingTimerRef = useRef(null);
+  const openChatIdRef = useRef(null);
 
   const isAdmin = user?.role === 'owner' || user?.role === 'admin';
   const { setActiveChat, clearUnread } = useLiveChatNotify();
@@ -44,7 +45,13 @@ export default function LiveChat() {
     loadAll();
 
     socketRef.current = io(API_ROOT);
-    socketRef.current.emit('join_business', businessId);
+    // Re-join on every (re)connect, not just the first — otherwise a dropped
+    // and reconnected socket silently stops receiving business-room (and,
+    // if a chat is open, chat-room) events.
+    socketRef.current.on('connect', () => {
+      socketRef.current.emit('join_business', businessId);
+      if (openChatIdRef.current) socketRef.current.emit('join_chat', openChatIdRef.current);
+    });
     socketRef.current.on('refresh', loadAll);
 
     return () => {
@@ -63,6 +70,7 @@ export default function LiveChat() {
     setSelectedChat(chat);
     setActiveChat(chat._id);
     clearUnread(chat._id);
+    openChatIdRef.current = chat._id;
     api.get(`/livechat/${chat._id}/messages`).then(res => setMessages(res.data));
 
     socketRef.current.emit('join_chat', chat._id);
