@@ -5,6 +5,7 @@ import { useLiveChatNotify } from '../context/LiveChatNotifyContext';
 import api from '../api/axios';
 import Sidebar from '../components/Sidebar';
 import BackToDashboard from '../components/BackToDashboard';
+import ContactLinks from "../components/ContactLinks";
 import { color, globalStyles } from '../theme';
 
 const API_ROOT = (api.defaults.baseURL || '').replace(/\/api\/?$/, '');
@@ -196,7 +197,7 @@ export default function LiveChat() {
               <div style={s.itemAvatar}>{(chat.visitorName || '?').charAt(0).toUpperCase()}</div>
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={s.itemName}>{chat.visitorName}</div>
-                <div style={s.itemContact}>{chat.visitorEmail || chat.visitorPhone || 'No contact info'}</div>
+                <div style={s.itemContact}><ContactLinks email={chat.visitorEmail} phone={chat.visitorPhone} fallback="No contact info" /></div>
                 {isAdmin && chat.assignedToName && <div style={s.itemAgent}>Agent: {chat.assignedToName}</div>}
                 {tab === 'waiting' && (
                   <button className="forge-btn-primary" style={s.acceptBtn} onClick={(e) => { e.stopPropagation(); acceptChat(chat._id); }}>
@@ -218,7 +219,7 @@ export default function LiveChat() {
                 <div style={s.chatHeadAvatar}>{(selectedChat.visitorName || '?').charAt(0).toUpperCase()}</div>
                 <div>
                   <div style={s.chatHeadName}>{selectedChat.visitorName}</div>
-                  <div style={s.chatHeadContact}>{selectedChat.visitorEmail || selectedChat.visitorPhone}</div>
+                  <div style={s.chatHeadContact}><ContactLinks email={selectedChat.visitorEmail} phone={selectedChat.visitorPhone} fallback="" /></div>
                 </div>
               </div>
               {selectedChat.status === 'active' && (

@@ -44,6 +44,9 @@ const PROFILE_FIELDS = [
   "welcomeMessage", "launcherPosition", "hideBranding", "crmWebhookUrl",
 ];
 
+const FIELD_SECTIONS = { faqs: "FAQs", businessHours: "Business hours", awayMessage: "Business hours", crmWebhookUrl: "CRM",
+  brandColor: "Branding", welcomeMessage: "Branding", launcherPosition: "Branding", hideBranding: "Branding", ctaLinks: "Branding" };
+
 const copyOf = (value) => (value === undefined ? value : JSON.parse(JSON.stringify(value)));
 const pick = (source, fields) => Object.fromEntries(fields.map((f) => [f, source[f]]));
 const changedFields = (current, saved) =>
@@ -84,6 +87,14 @@ export default function Dashboard() {
   const savedRef = useRef({});
   const markSaved = (data, fields) => {
     savedRef.current = { ...savedRef.current, ...copyOf(pick(data, fields)) };
+    // Drop saved fields from the stored draft now, so an immediate reload can't bring them back.
+    try {
+      const draft = JSON.parse(localStorage.getItem(draftKey));
+      if (!draft?.changes) return;
+      fields.forEach((f) => { delete draft.changes[f]; delete draft.base?.[f]; });
+      if (Object.keys(draft.changes).length) localStorage.setItem(draftKey, JSON.stringify(draft));
+      else localStorage.removeItem(draftKey);
+    } catch (e) {}
   };
 
   useEffect(() => {
@@ -95,12 +106,19 @@ export default function Dashboard() {
           const raw = localStorage.getItem(draftKey);
           if (raw) {
             const draft = JSON.parse(raw);
-            // Drafts without v:2 were written even when nothing had changed, so skip them.
-            if (draft && draft.v === 2 && Date.now() - draft.savedAt < DRAFT_TTL_MS && draft.changes) {
-              const restored = { ...data, ...draft.changes };
-              if (changedFields(restored, savedRef.current).length) {
+            // Older draft formats could be stale, so only v:3 is restored.
+            if (draft && draft.v === 3 && Date.now() - draft.savedAt < DRAFT_TTL_MS) {
+              // A field is only restored if the server still has what it had while editing.
+              // Otherwise it has been saved since (here or elsewhere) and the draft is stale.
+              const fresh = Object.keys(draft.changes).filter(
+                (f) => JSON.stringify(draft.base[f]) === JSON.stringify(res.data[f])
+              );
+              const restored = { ...data, ...pick(draft.changes, fresh) };
+              const changed = changedFields(restored, savedRef.current);
+              if (changed.length) {
                 data = restored;
-                flashMsg("Restored the changes you hadn't saved yet — hit Save to keep them.");
+                const where = [...new Set(changed.map((f) => FIELD_SECTIONS[f] || "Business profile"))].join(", ");
+                flashMsg(`Restored the changes you hadn't saved yet in ${where} — hit Save to keep them.`, 8000);
               }
             }
           }
@@ -119,7 +137,9 @@ export default function Dashboard() {
       try {
         const changed = changedFields(business, savedRef.current);
         if (!changed.length) localStorage.removeItem(draftKey);
-        else localStorage.setItem(draftKey, JSON.stringify({ v: 2, savedAt: Date.now(), changes: pick(business, changed) }));
+        else localStorage.setItem(draftKey, JSON.stringify({
+          v: 3, savedAt: Date.now(), changes: pick(business, changed), base: pick(savedRef.current, changed),
+        }));
       } catch (e) {}
     }, 400);
     return () => clearTimeout(timer);

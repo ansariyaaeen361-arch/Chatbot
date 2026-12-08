@@ -486,11 +486,16 @@
     }
   }
 
-  // Groups: 1 **bold** | 2,3 [label](url) | 4 email | 5 URL or bare domain
+  // Groups: 1 **bold** | 2,3 [label](url) | 4 email | 5 URL or bare domain | 6 phone
   var RICH_PATTERN = '\\*\\*([^\\n]+?)\\*\\*' +
     '|\\[([^\\]\\n]+)\\]\\(([^()\\s]+)\\)' +
     '|([A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)+)' +
-    '|((?:https?:\\/\\/|www\\.)[^\\s<>"]+|(?:[A-Za-z0-9-]+\\.)+(?:com|net|org|ai|io|co|pk|app|dev)\\b(?:\\/[^\\s<>"]*)?)';
+    '|((?:https?:\\/\\/|www\\.)[^\\s<>"]+|(?:[A-Za-z0-9-]+\\.)+(?:com|net|org|ai|io|co|pk|app|dev)\\b(?:\\/[^\\s<>"]*)?)' +
+    // Deliberately narrow, so prices, years and dates are never turned into phone links:
+    // +country..., US 219-865-5960 / (940) 765-0167 / 1-800-..., or local 0300 1234567
+    '|(\\+\\d[\\d ().-]{7,18}\\d' +
+    '|(?:\\b1[ .-])?(?:\\(\\d{3}\\) ?|\\b\\d{3}[ .-])\\d{3}[ .-]\\d{4}\\b' +
+    '|\\b0\\d{2,4}[ -]?\\d{6,8}\\b)';
 
   function makeLink(url, label) {
     var a = document.createElement('a');
@@ -516,6 +521,10 @@
         else addText(m[0]);
       } else if (m[4]) {
         el.appendChild(makeLink('mailto:' + m[4], m[4]));
+      } else if (m[6]) {
+        var phone = makeLink('tel:' + m[6].replace(/[^0-9+]/g, ''), m[6]);
+        phone.removeAttribute('target'); // a new blank tab is left behind otherwise
+        el.appendChild(phone);
       } else {
         // Keep sentence punctuation out of the link ("see example.com.")
         var url = m[5].replace(/[.,;:!?'")\]*]+$/, '');

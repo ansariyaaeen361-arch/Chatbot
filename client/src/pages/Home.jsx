@@ -5,6 +5,7 @@ import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContai
 import { useAuth } from "../context/AuthContext";
 import Sidebar from "../components/Sidebar";
 import api from "../api/axios";
+import ContactLinks from "../components/ContactLinks";
 import { color, layout, globalStyles } from "../theme";
 
 const API_ROOT = (api.defaults.baseURL || "").replace(/\/api\/?$/, "");
@@ -151,7 +152,7 @@ export default function Home() {
                         <div style={s.activityAvatar}>{(lead.name || lead.email || "?").charAt(0).toUpperCase()}</div>
                         <div style={{ flex: 1, minWidth: 0 }}>
                           <div style={s.activityName}>{lead.name || "Unnamed visitor"}</div>
-                          <div style={s.activityEmail}>{lead.email || "No email provided"}</div>
+                          <div style={s.activityEmail}><ContactLinks email={lead.email} phone={lead.phone} fallback="No contact info" /></div>
                         </div>
                         <div style={s.activityTime}>{timeAgo(lead.createdAt)}</div>
                       </div>

@@ -6,6 +6,7 @@ import Sidebar from "../components/Sidebar";
 import BackToDashboard from "../components/BackToDashboard";
 import { useAuth } from "../context/AuthContext";
 import api from "../api/axios";
+import ContactLinks from "../components/ContactLinks";
 import { color, layout, globalStyles } from "../theme";
 
 const API_ROOT = (api.defaults.baseURL || "").replace(/\/api\/?$/, "");
@@ -324,7 +325,7 @@ export default function Analytics() {
                       <div style={s.leadAvatar}>{l.name.charAt(0).toUpperCase()}</div>
                       <div style={{ flex: 1, textAlign: "left" }}>
                         <div style={s.leadName}>{l.name}</div>
-                        <div style={s.leadContact}>{l.email || l.phone || "—"}</div>
+                        <div style={s.leadContact}><ContactLinks email={l.email} phone={l.phone} /></div>
                       </div>
                       <div style={s.leadDate}>{new Date(l.createdAt).toLocaleDateString()}</div>
                       <svg
