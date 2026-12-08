@@ -110,15 +110,15 @@ export default function Team() {
 
         <div style={s.teamRow2col} className="forge-home-row">
           <div style={s.leftCol}>
-            {isAdmin && ["trial", "starter"].includes(businessPlan) && (
+            {isAdmin && businessPlan === "trial" && (
               <div className="forge-card" style={s.card}>
                 <h2 style={s.cardTitle}>Add a team member</h2>
-                <p style={s.cardDesc}>Team members are available on Growth and Pro plans.</p>
+                <p style={s.cardDesc}>Team members are available on paid plans.</p>
                 <Link to="/billing" className="forge-btn-primary" style={s.primaryBtn}>Upgrade your plan →</Link>
               </div>
             )}
 
-            {isAdmin && businessPlan && !["trial", "starter"].includes(businessPlan) && (
+            {isAdmin && businessPlan && businessPlan !== "trial" && (
               <div className="forge-card" style={s.card}>
                 <h2 style={s.cardTitle}>Add a team member</h2>
                 <p style={s.cardDesc}>Share these login details with them directly so they can sign in with this email and password.</p>

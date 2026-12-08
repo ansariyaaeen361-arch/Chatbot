@@ -274,7 +274,7 @@ exports.addKnowledgeFromUrl = async (req, res) => {
     const business = await Business.findById(req.user.businessId);
     if (!business) return res.status(404).json({ error: 'Business not found' });
     if (business.plan === 'trial') {
-      return res.status(403).json({ error: 'The knowledge base is available on Basic and Pro plans. Please upgrade to add entries.' });
+      return res.status(403).json({ error: 'Scanning a web page is available on paid plans. Please upgrade, or add the text yourself.' });
     }
     const { url } = req.body;
     if (!url) return res.status(400).json({ error: 'URL is required' });
