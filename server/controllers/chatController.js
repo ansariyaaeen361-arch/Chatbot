@@ -2,6 +2,7 @@ const Fuse = require('fuse.js');
 const Business = require('../models/Business');
 const buildSystemPrompt = require('../utils/systemPromptBuilder');
 const { findRelevantFaqs } = require('../utils/faqRetrieval');
+const { pickCta } = require('../utils/ctaPicker');
 const ChatLog = require('../models/ChatLog');
 const { countConversationIfNew } = require('../utils/conversationCounter');
 const { resetIfNewMonth } = require('../utils/monthlyReset');
@@ -10,8 +11,6 @@ const { checkSpendWarning } = require('../utils/spendAlert');
 
 const FAQ_MATCH_THRESHOLD = 0.3;
 const FAQ_MATCH_SCORE_CUTOFF = 0.25;
-const FAQ_CANDIDATE_COUNT = 4;
-const FAQ_FULL_INCLUDE_BUDGET = 1400; // chars — matches systemPromptBuilder's MAX_FAQ_CHARS
 
 // Bare opening greetings only ("Hi", "Salam") — deliberately narrow so a short reply
 // later in the conversation (e.g. "yes" answering something the AI asked) isn't
@@ -35,6 +34,8 @@ exports.chat = async (req, res) => {
 
     const lastMessage = messages[messages.length - 1];
     const userText = lastMessage.content;
+    const previousUserText = messages.slice(0, -1).reverse().find(m => m.role === 'user')?.content || '';
+    const ctaFor = reply => pickCta(business.ctaLinks, userText, reply);
 
     // ---- 0. Enforce plan's monthly conversation cap (applies even to free FAQ replies) ----
     const conversationCap = getPlanConfig(business.plan).conversationCap;
@@ -43,7 +44,8 @@ exports.chat = async (req, res) => {
       ChatLog.create({ businessId, sessionId, userMessage: userText, source: 'limit_reached' }).catch(() => {});
       return res.json({
         reply: "We're experiencing high demand right now. Please reach out to our team directly and they'll help you out.",
-        source: 'limit_reached'
+        source: 'limit_reached',
+        cta: pickCta(business.ctaLinks, 'contact', '')
       });
     }
 
@@ -52,14 +54,14 @@ exports.chat = async (req, res) => {
     if (isFirstTurn && GREETING_ONLY_PATTERN.test(userText.trim())) {
       await business.save();
       ChatLog.create({ businessId, sessionId, userMessage: userText, source: 'greeting' }).catch(() => {});
-      return res.json({ reply: business.welcomeMessage || 'Hi! How can I help you today?', source: 'greeting' });
+      const greeting = business.welcomeMessage || 'Hi! How can I help you today?';
+      return res.json({ reply: greeting, source: 'greeting', cta: ctaFor(greeting) });
     }
 
     // ---- 1. Try FAQ match first (free, no spend check needed) ----
     // Skip fuzzy matching for very short input (e.g. "Hi", "ok") — Fuse's edit-distance
     // scoring finds spurious "close" matches for short patterns against longer FAQ
     // questions, so greetings were matching unrelated FAQs. Let the AI handle those instead.
-    let candidateFaqs = [];
     if (business.faqs && business.faqs.length && userText.trim().length >= 8) {
       const fuse = new Fuse(business.faqs, {
         keys: ['question'],
@@ -73,20 +75,9 @@ exports.chat = async (req, res) => {
         await business.save();
         ChatLog.create({ businessId, sessionId, userMessage: userText, source: 'faq' }).catch(() => {});
         req.app.get('io').to(`business_${businessId}`).emit('refresh');
-        return res.json({ reply: result[0].item.answer, source: 'faq' });
+        const answer = result[0].item.answer;
+        return res.json({ reply: answer, source: 'faq', cta: ctaFor(answer) });
       }
-
-      // No confident auto-answer. If the whole FAQ list is small enough to fit the
-      // prompt budget, just hand the AI all of it — keyword overlap can miss a
-      // relevant FAQ entirely when the visitor's wording shares no words with it
-      // (e.g. "send it back" vs. "return policy"). Only fall back to keyword-ranked
-      // top-N once there are too many FAQs to include in full.
-      const totalFaqChars = business.faqs.reduce(
-        (sum, f) => sum + (f.question?.length || 0) + (f.answer?.length || 0) + 10, 0
-      );
-      candidateFaqs = totalFaqChars <= FAQ_FULL_INCLUDE_BUDGET
-        ? business.faqs
-        : findRelevantFaqs(business.faqs, userText, FAQ_CANDIDATE_COUNT);
     }
 
     // ---- 2. Check spend cap before calling AI (fresh read narrows the race window) ----
@@ -95,12 +86,15 @@ exports.chat = async (req, res) => {
       ChatLog.create({ businessId, sessionId, userMessage: userText, source: 'limit_reached' }).catch(() => {});
       return res.json({
         reply: "We're experiencing high demand right now. Please reach out to our team directly and they'll help you out.",
-        source: 'limit_reached'
+        source: 'limit_reached',
+        cta: pickCta(business.ctaLinks, 'contact', '')
       });
     }
 
     // ---- 3. Call Claude AI ----
-    const systemPrompt = buildSystemPrompt(business, candidateFaqs);
+    // The prompt builder trims these to its character budget, best matches first.
+    const rankedFaqs = findRelevantFaqs(business.faqs, userText, previousUserText);
+    const systemPrompt = buildSystemPrompt(business, rankedFaqs, userText, previousUserText);
     const trimmedMessages = messages
       .filter(m => m.role === 'user' || m.role === 'assistant')
       .slice(-20)
@@ -148,7 +142,7 @@ exports.chat = async (req, res) => {
     } catch {}
 
     req.app.get('io').to(`business_${businessId}`).emit('refresh');
-    res.json({ reply, source: 'ai', chatLogId });
+    res.json({ reply, source: 'ai', chatLogId, cta: ctaFor(reply) });
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Something went wrong. Please try again.' });

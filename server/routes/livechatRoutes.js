@@ -9,7 +9,7 @@ const checkOrigin = require('../middleware/checkOrigin');
 const {
   createChat, sendMessage, getMessages, getChat,
   listChats, acceptChat, transferChat, closeChat,
-  leaveChat
+  leaveChat, getVisitorState
 } = require('../controllers/livechatController');
 
 // Public (widget-facing) — rate limited
@@ -24,4 +24,5 @@ router.post('/:chatId/accept', auth, requireVerified, requireSeatCompliance, acc
 router.post('/:chatId/transfer', auth, requireVerified, requireSeatCompliance, transferChat);
 router.post('/:chatId/close', auth, requireVerified, requireSeatCompliance, closeChat);
 router.post('/:chatId/leave', leaveChat);
+router.get('/:chatId/state', getVisitorState);
 module.exports = router;

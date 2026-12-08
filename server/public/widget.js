@@ -73,6 +73,14 @@
   }
   function saveState() {
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
+    updateMenuVisibility();
+  }
+
+  // Download / Email / Leave only make sense once the visitor has actually said something.
+  function updateMenuVisibility() {
+    if (!menuBtn) return;
+    var started = state.liveMode || state.messages.some(function (m) { return m.role === 'user'; });
+    menuBtn.style.visibility = started ? 'visible' : 'hidden';
   }
 
   fetch(API_BASE + "/public/config/" + businessId)
@@ -177,6 +185,10 @@
       '.mf2-bub.user{background:' + brand + ';color:#fff;border-top-right-radius:4px;box-shadow:0 2px 8px -2px ' + brand + '55;}' +
       '.mf2-bub.rep{background:#fff;border:1px solid ' + brand + ';border-top-left-radius:4px;}' +
       '.mf2-bub.system{background:#ECECF2;color:#5C5D70;font-size:12px;border-radius:10px;}' +
+      '.mf2-bub{overflow-wrap:anywhere;}' +
+      '.mf2-bub a{color:' + brandDeep + ';text-decoration:underline;font-weight:600;}' +
+      '.mf2-bub.user a{color:#fff;}' +
+      '.mf2-link-btn{background:#fff;border:1px solid ' + brand + ';color:' + brandDeep + ';font-family:inherit;font-size:12.5px;font-weight:600;padding:8px 12px;border-radius:10px;cursor:pointer;}' +
       '.mf2-cta{margin-top:8px;display:inline-block;text-decoration:none;background:' + brand + ';color:#fff;' +
       'font-size:13px;font-weight:600;padding:8px 14px;border-radius:10px;transition:opacity .12s ease;}' +
       '.mf2-cta:hover{opacity:.9;}' +
@@ -411,6 +423,7 @@
     emailBtn.addEventListener('click', emailTranscript);
     leaveBtn.addEventListener('click', leaveChat);
 
+    updateMenuVisibility();
     maybeShowTeaser();
   }
 
@@ -473,7 +486,47 @@
     }
   }
 
-  function addBubble(role, text, ctaUrl, ctaLabel, silent, ts, chatLogId) {
+  // Groups: 1 **bold** | 2,3 [label](url) | 4 email | 5 URL or bare domain
+  var RICH_PATTERN = '\\*\\*([^\\n]+?)\\*\\*' +
+    '|\\[([^\\]\\n]+)\\]\\(([^()\\s]+)\\)' +
+    '|([A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)+)' +
+    '|((?:https?:\\/\\/|www\\.)[^\\s<>"]+|(?:[A-Za-z0-9-]+\\.)+(?:com|net|org|ai|io|co|pk|app|dev)\\b(?:\\/[^\\s<>"]*)?)';
+
+  function makeLink(url, label) {
+    var a = document.createElement('a');
+    a.href = url; a.textContent = label; a.target = '_blank'; a.rel = 'noopener noreferrer';
+    return a;
+  }
+
+  function appendRichText(el, text) {
+    var source = String(text || '').replace(/^#{1,6}\s+/gm, '').replace(/^(\s*)\*\s+/gm, '$1• ');
+    var re = new RegExp(RICH_PATTERN, 'g');
+    var last = 0, m;
+    function addText(t) { if (t) el.appendChild(document.createTextNode(t)); }
+
+    while ((m = re.exec(source))) {
+      addText(source.slice(last, m.index));
+      last = re.lastIndex;
+      if (m[1]) {
+        var strong = document.createElement('strong');
+        appendRichText(strong, m[1]);
+        el.appendChild(strong);
+      } else if (m[2]) {
+        if (isSafeCtaUrl(m[3])) el.appendChild(makeLink(m[3], m[2]));
+        else addText(m[0]);
+      } else if (m[4]) {
+        el.appendChild(makeLink('mailto:' + m[4], m[4]));
+      } else {
+        // Keep sentence punctuation out of the link ("see example.com.")
+        var url = m[5].replace(/[.,;:!?'")\]*]+$/, '');
+        el.appendChild(makeLink(/^https?:\/\//i.test(url) ? url : 'https://' + url, url));
+        last = re.lastIndex = m.index + url.length;
+      }
+    }
+    addText(source.slice(last));
+  }
+
+  function addBubble(role, text, ctaUrl, ctaLabel, silent, ts, chatLogId, record) {
     var cls = role === 'user' ? 'user' : (role === 'rep' ? 'rep' : (role === 'system' ? 'system' : 'bot'));
     var row = document.createElement('div');
     row.className = 'mf2-row' + (role === 'user' ? ' user' : '');
@@ -500,7 +553,7 @@
 
     var bub = document.createElement('div');
     bub.className = 'mf2-bub ' + cls;
-    bub.textContent = text;
+    appendRichText(bub, text);
     wrap.appendChild(bub);
 
     // Time tooltip on hover
@@ -523,7 +576,7 @@
     }
 
     if (role === 'assistant' && chatLogId) {
-      col.appendChild(buildFeedbackRow(chatLogId));
+      col.appendChild(buildFeedbackRow(chatLogId, record));
     }
 
     row.appendChild(col);
@@ -534,7 +587,7 @@
   }
   function addSystem(text, ts) { addBubble('system', text, null, null, true, ts); }
 
-  function buildFeedbackRow(chatLogId) {
+  function buildFeedbackRow(chatLogId, record) {
     var wrap = document.createElement('div');
     wrap.className = 'mf2-feedback';
 
@@ -547,6 +600,7 @@
       if (up.disabled) return;
       up.disabled = true; down.disabled = true;
       btn.classList.add('active', rating);
+      if (record) { record.rating = rating; saveState(); }
       fetch(API_BASE + "/public/feedback/" + chatLogId, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ rating: rating })
@@ -554,6 +608,11 @@
     }
     up.addEventListener('click', function () { rate('up', up, down); });
     down.addEventListener('click', function () { rate('down', down, up); });
+
+    if (record && record.rating) {
+      up.disabled = true; down.disabled = true;
+      (record.rating === 'up' ? up : down).classList.add('active', record.rating);
+    }
 
     wrap.appendChild(up);
     wrap.appendChild(down);
@@ -615,6 +674,23 @@
     return { name: name, email: email, phone: phone };
   }
 
+  function wireLeadForm(container) {
+    var button = container.querySelector('#mf2LeadBtn');
+    var errBox = container.querySelector('#mf2Err');
+    var inputs = container.querySelectorAll('input');
+    function hideError() { errBox.style.display = 'none'; }
+    function onKey(e) {
+      if (e.key !== 'Enter' || e.isComposing) return;
+      e.preventDefault();
+      button.click();
+    }
+    for (var i = 0; i < inputs.length; i++) {
+      inputs[i].addEventListener('input', hideError);
+      inputs[i].addEventListener('change', hideError);
+      inputs[i].addEventListener('keydown', onKey);
+    }
+  }
+
   function showLeadForm(purpose) {
     pendingLivePurpose = purpose === 'live';
 
@@ -630,10 +706,12 @@
         '<div class="mf2-err" id="mf2Err" style="display:none;"></div>' +
         '<button id="mf2LeadBtn">Continue</button>';
       row.appendChild(card); body.appendChild(row); scrollDown();
+      wireLeadForm(card);
 
       card.querySelector('#mf2LeadBtn').addEventListener('click', function () {
         var fields = validateLeadFields(card, card.querySelector('#mf2Err'));
         if (!fields) return;
+        this.disabled = true; // Enter pressed twice must not create two leads
         submitLead(fields.name, fields.email, fields.phone, function () {
           row.remove();
           actuallyStartLiveChat();
@@ -658,9 +736,11 @@
         '<div class="mf2-gate-err" id="mf2Err" style="display:none;"></div>' +
       '</div>';
 
+    wireLeadForm(gate);
     gate.querySelector('#mf2LeadBtn').addEventListener('click', function () {
       var fields = validateLeadFields(gate, gate.querySelector('#mf2Err'));
       if (!fields) return;
+      this.disabled = true;
       submitLead(fields.name, fields.email, fields.phone, function () {
         gate.style.display = 'none';
         gate.innerHTML = '';
@@ -673,7 +753,10 @@
 
   function resumeOrStart() {
     if (state.messages.length > 0) {
-      state.messages.forEach(function (m) { addBubble(m.role, m.content, null, null, true, m.ts); });
+      state.messages.forEach(function (m) {
+        var cta = m.cta || {};
+        addBubble(m.role, m.content, cta.url, cta.label, true, m.ts, m.chatLogId, m);
+      });
       if (state.liveMode && state.chatId) connectLiveChat(state.chatId);
       return;
     }
@@ -725,7 +808,10 @@
       var res = await fetch(API_BASE + "/chat/" + businessId, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          messages: state.messages.filter(function (m) { return m.role === 'user' || m.role === 'assistant'; }),
+          messages: state.messages
+            .filter(function (m) { return m.role === 'user' || m.role === 'assistant'; })
+            .slice(-20)
+            .map(function (m) { return { role: m.role, content: m.content }; }),
           sessionId: state.sessionId
         })
       });
@@ -733,9 +819,10 @@
       hideTyping();
       var reply = data.reply || "Sorry, something went wrong. Please try again.";
       var replyTime = new Date();
-      var cta = (config.ctaLinks && config.ctaLinks[0]) ? config.ctaLinks[0] : null;
-      addBubble('assistant', reply, cta ? cta.url : null, cta ? cta.label : null, false, replyTime, data.chatLogId);
-      state.messages.push({ role: 'assistant', content: reply, ts: replyTime });
+      var record = { role: 'assistant', content: reply, ts: replyTime, cta: data.cta || null, chatLogId: data.chatLogId || null };
+      var cta = data.cta || {};
+      state.messages.push(record);
+      addBubble('assistant', reply, cta.url, cta.label, false, replyTime, data.chatLogId, record);
       saveState();
     } catch (e) {
       hideTyping();
@@ -749,7 +836,7 @@
   function buildTranscriptText() {
     var lines = state.messages.map(function (m) {
       var who = m.role === 'user' ? 'You' : (m.role === 'rep' ? 'Team member' : (m.role === 'system' ? 'System' : (config.name || 'Assistant')));
-      return who + ': ' + m.content;
+      return who + ': ' + String(m.content).replace(/\*\*([^\n]+?)\*\*/g, '$1');
     });
     return lines.length ? lines.join('\n\n') : 'No conversation yet.';
   }
@@ -795,6 +882,7 @@
       if (socket) socket.disconnect();
     }
 
+    clearLiveWait();
     try { localStorage.removeItem(STORAGE_KEY); } catch (e) {}
     state = { leadCaptured: false, visitor: { name: "", email: "", phone: "" }, messages: [], liveMode: false, chatId: null, sessionId: genSessionId() };
     saveState();
@@ -841,18 +929,114 @@
         }
         state.liveMode = true;
         state.chatId = data.chatId;
+        state.liveWaitStartedAt = Date.now();
+        state.repJoined = false;
+        state.fallbackShown = false;
         saveState();
         var msg = "Connecting you to a team member. Hang tight, someone will join shortly.";
         addSystem(msg);
         state.messages.push({ role: 'system', content: msg });
         saveState();
         connectLiveChat(data.chatId);
+      })
+      .catch(function () {
+        addSystem("Couldn't reach live chat. Please try again.");
+        humanBtn.disabled = false;
       });
+  }
+
+  // ---------- nobody-joined fallback ----------
+  var LIVE_WAIT_MS = 2 * 60 * 1000;
+  var liveWaitTimer = null;
+  var fallbackRow = null;
+
+  function clearLiveWait() {
+    clearTimeout(liveWaitTimer);
+    if (fallbackRow) { fallbackRow.remove(); fallbackRow = null; }
+  }
+
+  function markRepJoined() {
+    state.repJoined = true;
+    saveState();
+    clearLiveWait();
+  }
+
+  function fetchLiveState(chatId) {
+    return fetch(API_BASE + "/livechat/" + chatId + "/state")
+      .then(function (r) { return r.ok ? r.json() : {}; })
+      .catch(function () { return {}; });
+  }
+
+  // Runs on connect and again after a reload, since the join may have happened while
+  // the visitor was between pages.
+  function watchForRep(chatId) {
+    clearLiveWait();
+    if (!state.liveWaitStartedAt) { state.liveWaitStartedAt = Date.now(); saveState(); }
+
+    function check(timedOut) {
+      fetchLiveState(chatId).then(function (live) {
+        if (!state.liveMode || state.chatId !== chatId) return;
+        if (live.status === 'closed') { handleChatClosed(); return; }
+        if (live.repJoined) { markRepJoined(); return; }
+        if (timedOut && !state.repJoined) showNoRepFallback();
+      });
+    }
+
+    var left = state.liveWaitStartedAt + LIVE_WAIT_MS - Date.now();
+    check(false);
+    if (state.repJoined) return;
+    if (state.fallbackShown) { showNoRepFallback(); return; }
+    liveWaitTimer = setTimeout(function () { check(true); }, Math.max(0, left));
+  }
+
+  function showNoRepFallback() {
+    if (!state.fallbackShown) {
+      var msg = "Sorry, no one from our team has joined yet. You can leave your message here for them, or go back to the AI assistant.";
+      state.fallbackShown = true;
+      addSystem(msg);
+      state.messages.push({ role: 'system', content: msg });
+      saveState();
+      showDot();
+    }
+    if (fallbackRow) return;
+    fallbackRow = document.createElement('div');
+    var btn = document.createElement('button');
+    btn.type = 'button'; btn.className = 'mf2-link-btn'; btn.textContent = 'Back to the AI assistant';
+    btn.addEventListener('click', backToAssistant);
+    fallbackRow.appendChild(btn);
+    body.appendChild(fallbackRow);
+    scrollDown();
+  }
+
+  function endLiveMode(message) {
+    clearLiveWait();
+    hideTyping();
+    state.liveMode = false;
+    addSystem(message);
+    state.messages.push({ role: 'system', content: message });
+    saveState();
+    humanBtn.style.display = 'inline-flex';
+    humanBtn.disabled = false;
+  }
+
+  function handleChatClosed() {
+    if (state.liveMode) endLiveMode("This chat has been closed. Type a message below to chat with our AI guide again.");
+  }
+
+  function backToAssistant() {
+    var chatId = state.chatId;
+    // Disconnect first so the server's "visitor has left" notice isn't echoed back here.
+    if (socket) { socket.disconnect(); socket = null; }
+    fetch(API_BASE + "/livechat/" + chatId + "/leave", { method: 'POST' }).catch(function () {});
+    endLiveMode("You're back with the AI assistant. Type your question below.");
+    input.focus();
   }
 
   function connectLiveChat(chatId) {
     humanBtn.style.display = 'none';
+    watchForRep(chatId);
     loadSocketIO(function () {
+      if (!state.liveMode || state.chatId !== chatId) return;
       if (!socket) socket = io(API_ROOT);
       // Re-join on every (re)connect, not just the first — otherwise a
       // dropped/reconnected socket silently stops receiving replies.
@@ -863,6 +1047,7 @@
       socket.off('new_message');
       socket.on('new_message', function (m) {
         var ts = m.timestamp || m.createdAt || new Date();
+        if (m.sender === 'rep' || / has joined the chat\.$/.test(m.text)) markRepJoined();
         if (m.sender === 'system') {
           hideTyping();
           addSystem(m.text, ts);
@@ -887,16 +1072,7 @@
 
       socket.off('chat_updated');
       socket.on('chat_updated', function (chat) {
-        if (chat.status === 'closed' && state.liveMode) {
-          hideTyping();
-          var msg = "This chat has been closed. Type a message below to chat with our AI guide again.";
-          addSystem(msg);
-          state.messages.push({ role: 'system', content: msg });
-          state.liveMode = false;
-          saveState();
-          humanBtn.style.display = 'inline-flex';
-          humanBtn.disabled = false;
-        }
+        if (chat.status === 'closed') handleChatClosed();
       });
     });
   }

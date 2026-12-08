@@ -305,6 +305,25 @@ exports.closeChat = async (req, res) => {
     res.status(500).json({ error: 'Something went wrong. Please try again.' });
   }
 };
+// PUBLIC — lets the widget check whether anyone has joined, e.g. after a page
+// reload. Returns flags only, never message content.
+exports.getVisitorState = async (req, res) => {
+  try {
+    const { chatId } = req.params;
+    if (!mongoose.isValidObjectId(chatId)) return res.status(400).json({ error: 'Invalid chat' });
+    const chat = await Chat.findById(chatId).select('status');
+    if (!chat) return res.json({ status: 'closed', repJoined: false });
+    const joined = await Message.exists({
+      chatId,
+      $or: [{ sender: 'rep' }, { sender: 'system', text: / has joined the chat\.$/ }],
+    });
+    res.json({ status: chat.status, repJoined: Boolean(joined) });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Something went wrong. Please try again.' });
+  }
+};
+
 // PUBLIC — visitor leaves/ends their own chat (no auth needed)
 exports.leaveChat = async (req, res) => {
   try {

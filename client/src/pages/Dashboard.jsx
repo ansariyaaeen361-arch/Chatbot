@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Link } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import api from "../api/axios";
@@ -33,6 +33,22 @@ const TIMEZONES = [
   "Asia/Shanghai", "Asia/Tokyo", "Asia/Singapore", "Australia/Sydney", "Pacific/Auckland",
 ];
 
+// Fields that only reach the server when a Save button is pressed. Everything else
+// (logo, launcher media, knowledge base) is saved immediately and never drafted.
+const DRAFT_FIELDS = [
+  "name", "website", "description", "services", "targetCustomer", "tone", "brandColor", "ctaLinks",
+  "welcomeMessage", "launcherPosition", "hideBranding", "crmWebhookUrl", "businessHours", "awayMessage", "faqs",
+];
+const PROFILE_FIELDS = [
+  "name", "website", "description", "services", "targetCustomer", "tone", "brandColor", "ctaLinks",
+  "welcomeMessage", "launcherPosition", "hideBranding", "crmWebhookUrl",
+];
+
+const copyOf = (value) => (value === undefined ? value : JSON.parse(JSON.stringify(value)));
+const pick = (source, fields) => Object.fromEntries(fields.map((f) => [f, source[f]]));
+const changedFields = (current, saved) =>
+  DRAFT_FIELDS.filter((f) => current[f] !== undefined && JSON.stringify(current[f]) !== JSON.stringify(saved[f]));
+
 export default function Dashboard() {
   const { businessId } = useAuth();
   const [business, setBusiness] = useState(null);
@@ -64,21 +80,28 @@ export default function Dashboard() {
   const draftKey = businessId ? `mf_draft_${businessId}` : null;
   const DRAFT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
-  const clearDraft = () => {
-    if (draftKey) { try { localStorage.removeItem(draftKey); } catch (e) {} }
+  // What the server currently has, used to tell real unsaved edits apart from loaded data.
+  const savedRef = useRef({});
+  const markSaved = (data, fields) => {
+    savedRef.current = { ...savedRef.current, ...copyOf(pick(data, fields)) };
   };
 
   useEffect(() => {
     api.get("/business/me").then((res) => {
       let data = res.data;
+      savedRef.current = copyOf(res.data);
       if (draftKey) {
         try {
           const raw = localStorage.getItem(draftKey);
           if (raw) {
             const draft = JSON.parse(raw);
-            if (draft && draft.savedAt && Date.now() - draft.savedAt < DRAFT_TTL_MS && draft.business) {
-              data = { ...data, ...draft.business };
-              flashMsg("Restored the changes you hadn't saved yet — hit Save to keep them.");
+            // Drafts without v:2 were written even when nothing had changed, so skip them.
+            if (draft && draft.v === 2 && Date.now() - draft.savedAt < DRAFT_TTL_MS && draft.changes) {
+              const restored = { ...data, ...draft.changes };
+              if (changedFields(restored, savedRef.current).length) {
+                data = restored;
+                flashMsg("Restored the changes you hadn't saved yet — hit Save to keep them.");
+              }
             }
           }
         } catch (e) {}
@@ -93,7 +116,11 @@ export default function Dashboard() {
   useEffect(() => {
     if (!business || !draftKey) return;
     const timer = setTimeout(() => {
-      try { localStorage.setItem(draftKey, JSON.stringify({ savedAt: Date.now(), business })); } catch (e) {}
+      try {
+        const changed = changedFields(business, savedRef.current);
+        if (!changed.length) localStorage.removeItem(draftKey);
+        else localStorage.setItem(draftKey, JSON.stringify({ v: 2, savedAt: Date.now(), changes: pick(business, changed) }));
+      } catch (e) {}
     }, 400);
     return () => clearTimeout(timer);
   }, [business, draftKey]);
@@ -151,8 +178,9 @@ export default function Dashboard() {
         crmWebhookUrl: business.crmWebhookUrl,
       };
       const res = await api.put("/business/me", payload);
-      setBusiness(res.data);
-      clearDraft();
+      markSaved(res.data, PROFILE_FIELDS);
+      // Only take back what was sent, so unsaved FAQ or hours edits survive.
+      setBusiness((prev) => ({ ...prev, ...pick(res.data, PROFILE_FIELDS) }));
       flashMsg("Profile saved.");
     } catch (err) {
       flashMsg("Failed to save changes.");
@@ -261,8 +289,8 @@ export default function Dashboard() {
     setSaving(true);
     try {
       const res = await api.put("/business/me", { businessHours: business.businessHours, awayMessage: business.awayMessage });
+      markSaved(res.data, ["businessHours", "awayMessage"]);
       setBusiness((prev) => ({ ...prev, businessHours: res.data.businessHours, awayMessage: res.data.awayMessage }));
-      clearDraft();
       flashMsg("Business hours saved.");
     } finally {
       setSaving(false);
@@ -271,11 +299,16 @@ export default function Dashboard() {
 
   const saveFaqs = async () => {
     setSaving(true);
-    const res = await api.put("/business/faqs", { faqs: business.faqs });
-    setBusiness((prev) => ({ ...prev, faqs: res.data.faqs }));
-    setSaving(false);
-    clearDraft();
-    flashMsg("FAQs saved.");
+    try {
+      const res = await api.put("/business/faqs", { faqs: business.faqs });
+      markSaved(res.data, ["faqs"]);
+      setBusiness((prev) => ({ ...prev, faqs: res.data.faqs }));
+      flashMsg("FAQs saved.");
+    } catch (err) {
+      flashMsg("Failed to save FAQs.");
+    } finally {
+      setSaving(false);
+    }
   };
   const addFaq = () => {
     const newIndex = business.faqs.length;
@@ -410,7 +443,11 @@ export default function Dashboard() {
   };
 
   const addSuggestedFaq = async (entryId, index, item) => {
-    await api.post("/business/faqs/promote", { question: item.question, answer: item.answer });
+    const res = await api.post("/business/faqs/promote", { question: item.question, answer: item.answer });
+    // Show it in the list too, otherwise the next "Save FAQs" would overwrite it.
+    const added = res.data.faqs[res.data.faqs.length - 1];
+    markSaved(res.data, ["faqs"]);
+    setBusiness((prev) => ({ ...prev, faqs: [...prev.faqs, added] }));
     setFaqSuggestions((prev) => ({
       ...prev,
       [entryId]: prev[entryId].filter((_, i) => i !== index),
@@ -422,7 +459,9 @@ export default function Dashboard() {
     setTestingCrm(true);
     setCrmTestResult(null);
     try {
-      await api.put("/business/me", { crmWebhookUrl: business.crmWebhookUrl });
+      const res = await api.put("/business/me", { crmWebhookUrl: business.crmWebhookUrl });
+      markSaved(res.data, ["crmWebhookUrl"]);
+      setBusiness((prev) => ({ ...prev, crmWebhookUrl: res.data.crmWebhookUrl }));
       await api.post("/business/crm/test");
       setCrmTestResult({ ok: true, msg: "Test lead sent. Go check your CRM." });
     } catch (err) {
