@@ -335,7 +335,7 @@
       '<div class="mf2-foot" id="mf2Foot">' +
         '<div class="mf2-inrow">' +
           '<textarea class="mf2-input" id="mf2Input" rows="1" placeholder="Type a message…" data-gramm="false" data-gramm_editor="false" data-enable-grammarly="false"></textarea>' +
-          '<button class="mf2-send" id="mf2Send">' + SEND_ICON_SVG + '</button>' +
+          '<button class="mf2-send" id="mf2Send" aria-label="Send message">' + SEND_ICON_SVG + '</button>' +
         '</div>' +
         '<div class="mf2-human-row"><button class="mf2-human" id="mf2Human">' + HUMAN_ICON_SVG + '<span>Talk to a Representative →</span></button></div>' +
       '</div>' +
